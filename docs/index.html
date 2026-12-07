@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISCT-Fly 地面站</title>
+<meta name="description" content="ISCT-Fly 扑翼机键盘遥控：网页 → USB → UNO R4 Minima → nRF24 → 飞控，飞控状态经 ACK 回传。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <h1>ISCT-Fly 地面站</h1>
+    <span class="sub" id="fw-info">未连接</span>
+  </div>
+  <div class="conn">
+    <span class="dot" id="conn-dot" data-state="off" aria-hidden="true"></span>
+    <span id="conn-text">未连接</span>
+    <button id="btn-demo" class="btn">演示模式</button>
+    <button id="btn-connect" class="btn primary" title="按住 Shift 点击可以列出所有串口（非 Arduino 原厂的板子）">连接 UNO</button>
+  </div>
+</header>
+
+<div class="notice" id="no-serial" hidden>
+  当前浏览器不支持 Web Serial，无法连接 UNO。请用电脑版 Chrome 或 Edge 打开本页；“演示模式”仍可使用。
+</div>
+
+<main>
+
+<section class="card cockpit" id="card-control" aria-label="控制">
+  <div class="mode-panel">
+    <div class="mode" id="mode" data-mode="off" role="status" aria-live="polite">
+      <span class="mode-name" id="mode-name">未连接</span>
+      <span class="mode-hint" id="mode-hint"></span>
+    </div>
+    <div class="row-ctl">
+      <button class="btn kill" id="btn-kill" disabled>KILL <kbd>Space</kbd></button>
+      <button class="btn" id="btn-arm" disabled>解锁 <kbd>Enter</kbd></button>
+      <button class="btn" id="btn-disarm" disabled>上锁 <kbd>⌫</kbd></button>
+    </div>
+    <div class="row-ctl">
+      <button class="btn switch" id="btn-keys" aria-pressed="true">键盘控制：开</button>
+      <label class="cap">油门上限
+        <select id="cap">
+          <option value="10">10%</option>
+          <option value="20">20%</option>
+          <option value="30" selected>30%</option>
+          <option value="50">50%</option>
+          <option value="100">100%</option>
+        </select>
+      </label>
+    </div>
+    <p class="warn" id="warn" role="alert" hidden></p>
+  </div>
+
+  <div class="sticks">
+    <div class="throttle">
+      <div class="row-head"><h2>油门设定</h2><strong class="big" id="thr-val">0.0%</strong></div>
+      <div class="bar" id="thr-bar" data-mode="off">
+        <span class="fill"></span>
+        <span class="cap-mark" title="油门上限"></span>
+        <span class="actual" title="飞控实际输出" hidden></span>
+      </div>
+      <div class="bar-scale"><span>0</span><span id="thr-cap-label">上限 30%</span><span>100%</span></div>
+      <p class="readback">飞控实际输出：<strong id="thr-actual">–</strong>　<span class="legend-actual">▏</span> 为实际输出位置</p>
+    </div>
+    <div class="servos">
+      <h2>舵机</h2>
+      <div class="servo-row"><span>舵机 1 <kbd>←</kbd><kbd>→</kbd></span><div class="cbar" id="sv-bar-0"><span class="fill"></span></div><span class="us" id="sv-val-0">1500 µs</span></div>
+      <div class="servo-row"><span>舵机 2 <kbd>↑</kbd><kbd>↓</kbd></span><div class="cbar" id="sv-bar-1"><span class="fill"></span></div><span class="us" id="sv-val-1">1500 µs</span></div>
+      <div class="servo-row"><span>舵机 3 <kbd>Q</kbd><kbd>E</kbd></span><div class="cbar" id="sv-bar-2"><span class="fill"></span></div><span class="us" id="sv-val-2">1500 µs</span></div>
+      <p class="hint">松开按键自动回中（1500 µs）。三路舵机对应扑翼机构的哪一路，按实际机构改 <code>js/keymap.js</code>。</p>
+    </div>
+  </div>
+</section>
+
+<div class="grid">
+
+  <section class="card" id="card-link">
+    <header><h2>射频链路（UNO → 飞控）</h2><span class="badge" id="link-badge" data-s="unknown">无数据</span></header>
+    <div class="tiles row">
+      <div class="tile"><span class="label">成功率</span><span class="value" id="v-okrate">–</span></div>
+      <div class="tile"><span class="label">平均重发</span><span class="value" id="v-retr">–</span></div>
+      <div class="tile"><span class="label">飞控收帧</span><span class="value" id="v-rx">–</span></div>
+    </div>
+    <div class="meter" id="link-meter" data-level="none" role="img" aria-label="链路成功率"><span></span></div>
+    <dl class="kv">
+      <dt>发送 / 应答 / 丢失（近 1 s）</dt><dd id="v-txok">–</dd>
+      <dt>nRF24 模块</dt><dd id="v-radio">–</dd>
+      <dt>UNO 失控保护</dt><dd id="v-fs">–</dd>
+      <dt>频道 / 速率 / 功率</dt><dd id="v-rfcfg">–</dd>
+    </dl>
+  </section>
+
+  <section class="card" id="card-fc">
+    <header><h2>飞控回传</h2><span class="badge" id="fc-badge" data-s="unknown">无数据</span></header>
+    <div class="tiles row">
+      <div class="tile"><span class="label">飞控状态</span><span class="value state" id="v-fcstate">–</span></div>
+      <div class="tile"><span class="label">电机输出</span><span class="value" id="v-fcmotor">–</span></div>
+      <div class="tile"><span class="label">电池</span><span class="value" id="v-vbat">–</span></div>
+    </div>
+    <div class="meter" id="bat-meter" data-level="none" role="img" aria-label="电池电压"><span></span></div>
+    <div class="meter-scale"><span>3.0 V</span><span>4.2 V</span></div>
+    <dl class="kv">
+      <dt>射频掌控</dt><dd id="v-owner">–</dd>
+      <dt>KILL 锁存</dt><dd id="v-killed">–</dd>
+      <dt>编码器计数</dt><dd id="v-enc">–</dd>
+      <dt>最近应答序号</dt><dd id="v-seq">–</dd>
+    </dl>
+  </section>
+
+  <section class="card" id="card-keys">
+    <header><h2>键位</h2></header>
+    <table class="keys" id="keys"><tbody></tbody></table>
+    <p class="hint">按物理键位识别；控制前把输入法切到英文。在控制台输入框里打字时只有 Esc 生效。</p>
+  </section>
+
+  <section class="card span-3" id="card-console">
+    <header>
+      <h2>控制台</h2>
+      <label class="cap"><input type="checkbox" id="raw"> 显示链路 / 遥测原始行</label>
+    </header>
+    <div class="log" id="log" aria-live="off"></div>
+    <form class="cmd" id="cmd-form">
+      <input type="text" id="cmd" placeholder="info · cfg · cfg ch 76 · cfg pa 1 · cfg rate 250" autocomplete="off" spellcheck="false" disabled>
+      <button class="btn" id="cmd-send" disabled>发送</button>
+    </form>
+    <p class="hint">改频道或速率后，飞控端的 <code>rf_proto.h</code> 也要同步修改，否则链路会断。演示模式下可以输入 <code>demo rf off</code> 模拟射频中断。</p>
+  </section>
+
+</div>
+</main>
+
+<footer>
+  网页只发送“意图”（模式、油门、舵机），每 50 ms 一行；50 Hz 射频节拍由 UNO 负责。网页 300 ms 不说话，UNO 改发 KILL；射频 1 s 中断，飞控自行停机上锁。
+</footer>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

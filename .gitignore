@@ -1,0 +1,9 @@
+# PlatformIO build output and downloaded dependencies
+.pio/
+
+# Editor / OS / local tooling
+.vscode/
+.claude/
+.DS_Store
+Thumbs.db
+*.swp
