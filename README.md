@@ -92,6 +92,8 @@ pio test -e native       # 在电脑上跑解析器 / 失控保护 / 帧格式�
 
 用电脑版 **Chrome 或 Edge** 打开页面（Safari、Firefox 不支持 Web Serial），点“连接 UNO”，选 UNO 的串口。克隆板的 USB 厂商 ID 不是 Arduino 的话，按住 Shift 点“连接 UNO”可以列出所有串口。没有硬件时点“演示模式”：网页里模拟了 UNO 和飞控（含全部失控保护），控制台输入 `demo rf off` / `demo rf on` 可以模拟射频中断，`demo loss 30` 设置丢包率。
 
+右上角的 **English / 中文** 按钮切换界面语言，选择会记在浏览器里；链接后加 `?lang=en` 或 `?lang=zh` 可以直接指定语言（例如 `https://isct-fly.github.io/ISCT-Fly-Remote/?lang=en`）。控制台里已经打印出的行保持原来的语言。
+
 ### 默认键位
 
 | 键 | 动作 |
@@ -109,12 +111,13 @@ pio test -e native       # 在电脑上跑解析器 / 失控保护 / 帧格式�
 
 | 文件 | 作用 |
 |---|---|
-| `js/keymap.js` | 键位表和步长（纯数据，可改） |
+| `js/keymap.js` | 键位表、步长和键位说明（纯数据，可改；说明有中英两份） |
 | `js/control.js` | 控制状态机：SAFE / ARMED / KILLED、油门斜坡、舵机回中、每 50 ms 发一行 `C` |
 | `js/protocol.js` | 组 `C` 行、解析 JSON 行 |
 | `js/link.js` | `SerialLink`（Web Serial，接口同 ISCT-Fly-Firmware 的测试台）+ `DemoLink`（模拟 UNO + 飞控） |
 | `js/hud.js` | 模式、油门条（含飞控实际输出）、舵机、链路质量、飞控回传、电池、告警、控制台 |
 | `js/app.js` | 按钮、键盘、窗口失焦等事件接线 |
+| `js/i18n.js` | 界面文字的中文 / 英文对照表和语言切换；新增界面文字时两种语言都要加 |
 
 ### 挂到 GitHub Pages
 

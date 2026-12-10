@@ -11,6 +11,7 @@
 // including every failsafe, so the page can be tried without hardware.
 
 import { checkCtrl, PROTO_VERSION } from './protocol.js';
+import { t } from './i18n.js';
 
 export const serialSupported = 'serial' in navigator;
 
@@ -41,7 +42,7 @@ export class SerialLink {
   async readLoop() {
     const decoder = new TextDecoder();
     let pending = '';
-    let reason = '已断开';
+    let reason = t('log.disconnected');
     try {
       this.reader = this.port.readable.getReader();
       for (;;) {
@@ -57,7 +58,7 @@ export class SerialLink {
         if (pending.length > 8192) pending = ''; // garbage without line ends
       }
     } catch (e) {
-      if (!this.closing) reason = '连接中断：' + e.message;
+      if (!this.closing) reason = t('log.lost', { msg: e.message });
     } finally {
       try { if (this.reader) this.reader.releaseLock(); } catch (e) { /* already released */ }
       if (!this.closing) await this.close(true);
@@ -120,7 +121,7 @@ export class DemoLink {
 
   hello() {
     const c = this.bridge.cfg;
-    this.emit({ k: 'hello', fw: 'ISCT-Fly-RF-Bridge (演示)', ver: '0.1', proto: PROTO_VERSION, radio: true, plus: true, ch: c.ch, pa: c.pa, rate: c.rate });
+    this.emit({ k: 'hello', fw: 'ISCT-Fly-RF-Bridge', ver: '0.1', proto: PROTO_VERSION, radio: true, plus: true, ch: c.ch, pa: c.pa, rate: c.rate });
   }
 
   // ---- bridge model (bridge/lib/bridge_core/control.cpp + src/main.cpp)
@@ -246,13 +247,13 @@ export class DemoLink {
     if (c === 'demo') {   // only in the demo: break the radio on purpose
       if (argv[1] === 'rf' && (argv[2] === 'off' || argv[2] === 'on')) {
         this.rfOff = argv[2] === 'off';
-        return this.onLine(`(演示) 射频链路已${this.rfOff ? '切断' : '恢复'}`);
+        return this.onLine(t(this.rfOff ? 'demo.rfOff' : 'demo.rfOn'));
       }
       if (argv[1] === 'loss' && /^\d{1,3}$/.test(argv[2] || '') && +argv[2] <= 100) {
         this.loss = +argv[2] / 100;
-        return this.onLine(`(演示) 单次发送丢包率 ${argv[2]}%`);
+        return this.onLine(t('demo.loss', { v: +argv[2] }));
       }
-      return this.onLine('(演示) demo rf off|on 切断/恢复射频；demo loss <0..100> 设置丢包率');
+      return this.onLine(t('demo.help'));
     }
     err('unknown command');
   }
@@ -260,6 +261,6 @@ export class DemoLink {
   async close() {
     this.timers.forEach(clearInterval);
     this.timers = [];
-    this.onClose('演示已停止');
+    this.onClose(t('demo.stopped'));
   }
 }

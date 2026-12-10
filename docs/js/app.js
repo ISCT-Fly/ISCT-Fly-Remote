@@ -4,9 +4,11 @@ import { SerialLink, DemoLink, serialSupported } from './link.js';
 import { Controller } from './control.js';
 import { Hud } from './hud.js';
 import { parseLine } from './protocol.js';
+import { t, getLang, setLang, applyStatic, onLangChange } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
+applyStatic();
 const hud = new Hud();
 const ctl = new Controller((s, c) => hud.state(s, c));
 let link = null;
@@ -33,7 +35,7 @@ async function connect(kind, anyPort = false) {
   try {
     await l.open(anyPort);
   } catch (e) {
-    if (e.name !== 'NotFoundError') hud.log('连接失败：' + e.message, 'err');  // NotFoundError = picker cancelled
+    if (e.name !== 'NotFoundError') hud.log(t('log.connFail', { msg: e.message }), 'err');  // NotFoundError = picker cancelled
     return;
   }
   link = l;
@@ -47,7 +49,7 @@ async function disconnect() {
   link = null;
   ctl.stop();
   if (l) await l.close();
-  hud.disconnected('已断开');
+  hud.disconnected(t('log.disconnected'));
 }
 
 function onLine(line) {
@@ -87,7 +89,7 @@ press($('btn-keys'), () => {
   keysOn = !keysOn;
   if (!keysOn) { ctl.disarm(); ctl.safe(); }
   hud.setKeysEnabled(keysOn);
-  hud.log(keysOn ? '键盘控制已开启。' : '键盘控制已关闭（Space / Esc 仍然可以 KILL）。', 'sys');
+  hud.log(t(keysOn ? 'log.keysOn' : 'log.keysOff'), 'sys');
 });
 
 $('cap').addEventListener('change', (e) => {
@@ -97,6 +99,14 @@ $('cap').addEventListener('change', (e) => {
 ctl.setCap(+$('cap').value * 10);
 
 $('raw').addEventListener('change', (e) => { showRaw = e.target.checked; });
+
+// ---------------------------------------------------------------- language
+
+press($('btn-lang'), () => setLang(getLang() === 'zh' ? 'en' : 'zh'));
+onLangChange(() => {
+  hud.relabel();
+  hud.log(t('log.lang'), 'sys');
+});
 
 $('cmd-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -132,7 +142,7 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   if (!ctl.running) return;
   ctl.safe();
-  hud.log('窗口失去焦点：油门归零、舵机回中。', 'sys');
+  hud.log(t('log.blur'), 'sys');
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && ctl.running) ctl.safe();

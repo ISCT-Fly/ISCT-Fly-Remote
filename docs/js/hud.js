@@ -2,15 +2,12 @@
 
 import { decodeState, PA_NAMES, PROTO_VERSION } from './protocol.js';
 import { KEY_HELP, SERVO_CENTER, SERVO_THROW } from './keymap.js';
+import { t, getLang } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
-const MODE_TEXT = {
-  off: ['未连接', '连接 UNO，或打开演示模式先熟悉键位'],
-  safe: ['SAFE', '已上锁，电机不转。油门为 0 时按 Enter 解锁'],
-  armed: ['ARMED', '电机受控：按住 W / S 调油门，Space 或 Esc 立即停机'],
-  killed: ['KILLED', '已停机并上锁。按 Enter 回到 SAFE'],
-};
+const MODE_NAME = { safe: 'SAFE', armed: 'ARMED', killed: 'KILLED' };
+const MODE_HINT = { off: 'mode.offHint', safe: 'mode.safeHint', armed: 'mode.armedHint', killed: 'mode.killedHint' };
 
 const TEL_FRESH_MS = 500;
 const TEL_STALE_MS = 1500;
@@ -18,72 +15,123 @@ const LINK_STALE_MS = 1000;
 const MAX_LOG = 600;
 
 const pct = (permille) => (permille / 10).toFixed(1) + '%';
+const rateText = (kbps) => (kbps === 1000 ? '1 Mbps' : `${kbps} kbps`);
+const paText = (pa) => PA_NAMES[pa] || pa;
 
 export class Hud {
   constructor() {
     this.connectedKind = null;
+    this.stale = false;
     this.lastLink = 0;
     this.lastTel = 0;
     this.linkMsg = null;
     this.tel = null;
+    this.hello = null;
+    this.cfg = null;
     this.mode = 'off';
     this.followSince = 0;
+    this.keysOn = true;
+    this.lastS = null;
+    this.lastCtl = null;
+    this.lastWarnKey = null;
+    this.relabel();
+  }
+
+  // Redraw every piece of text after a language change (static text is done by i18n.js).
+  relabel() {
     this.buildKeys();
-    this.state(null, null);
+    this.renderConn();
+    this.renderFw();
+    this.setKeysEnabled(this.keysOn);
+    this.state(this.lastS, this.lastCtl);
+    this.renderLink();
+    this.renderTel(performance.now());
+    if (this.lastWarnKey) this.warn(...this.lastWarnKey);
   }
 
   // ---------------------------------------------------------------- connection
 
   connected(kind) {
     this.connectedKind = kind;
+    this.stale = false;
     this.lastLink = performance.now();
     this.lastTel = 0;
     this.tel = null;
     this.linkMsg = null;
-    $('conn-dot').dataset.state = kind === 'demo' ? 'demo' : 'on';
-    $('conn-text').textContent = kind === 'demo' ? '演示模式' : '已连接 UNO';
-    $('btn-connect').textContent = kind === 'serial' ? '断开' : '连接 UNO';
-    $('btn-demo').textContent = kind === 'demo' ? '停止演示' : '演示模式';
+    this.hello = null;
     $('cmd').disabled = false;
     $('cmd-send').disabled = false;
-    this.log(kind === 'demo' ? '演示模式：网页里模拟了 UNO 和飞控，含全部失控保护。' : '已连接 UNO。', 'sys');
+    this.renderConn();
+    this.renderFw();
+    this.log(t(kind === 'demo' ? 'log.demo' : 'log.serial'), 'sys');
   }
 
   disconnected(reason) {
     this.connectedKind = null;
-    $('conn-dot').dataset.state = 'off';
-    $('conn-text').textContent = '未连接';
-    $('fw-info').textContent = '未连接';
-    $('btn-connect').textContent = '连接 UNO';
-    $('btn-demo').textContent = '演示模式';
+    this.stale = false;
     $('cmd').disabled = true;
     $('cmd-send').disabled = true;
     this.linkMsg = null;
     this.tel = null;
+    this.hello = null;
+    this.cfg = null;
+    this.renderConn();
+    this.renderFw();
     this.renderLink();
     this.renderTel(performance.now());
     this.warn(null);
     if (reason) this.log(reason, 'sys');
   }
 
+  renderConn() {
+    const kind = this.connectedKind;
+    const dot = $('conn-dot');
+    if (!kind) {
+      dot.dataset.state = 'off';
+      $('conn-text').textContent = t('conn.off');
+    } else if (this.stale) {
+      dot.dataset.state = 'stale';
+      $('conn-text').textContent = t('conn.stale');
+    } else {
+      dot.dataset.state = kind === 'demo' ? 'demo' : 'on';
+      $('conn-text').textContent = t(kind === 'demo' ? 'conn.demo' : 'conn.serial');
+    }
+    $('btn-connect').textContent = t(kind === 'serial' ? 'btn.disconnect' : 'btn.connect');
+    $('btn-demo').textContent = t(kind === 'demo' ? 'btn.demoStop' : 'btn.demo');
+  }
+
+  renderFw() {
+    const m = this.hello;
+    if (!m) {
+      $('fw-info').textContent = this.connectedKind ? '' : t('conn.off');
+      return;
+    }
+    const c = this.cfg || m;
+    const fw = m.fw + (this.connectedKind === 'demo' ? t('fw.demoTag') : '');
+    $('fw-info').textContent = t('fw.info', { fw, ver: m.ver, ch: c.ch, rate: rateText(c.rate), pa: paText(c.pa) });
+  }
+
   // ---------------------------------------------------------------- pilot state
 
   state(s, ctl) {
+    this.lastS = s;
+    this.lastCtl = ctl;
     const mode = s && ctl && ctl.running ? s.mode : 'off';
     if (mode !== this.mode) {
-      if (mode !== 'off' && this.mode !== 'off') this.log(`模式 ${this.mode.toUpperCase()} → ${mode.toUpperCase()}`, mode === 'killed' ? 'err' : 'sys');
+      if (mode !== 'off' && this.mode !== 'off') {
+        this.log(t('log.mode', { a: MODE_NAME[this.mode], b: MODE_NAME[mode] }), mode === 'killed' ? 'err' : 'sys');
+      }
       this.mode = mode;
       this.followSince = 0;
     }
-    const [name, hint] = MODE_TEXT[mode];
     $('mode').dataset.mode = mode;
-    $('mode-name').textContent = name;
-    $('mode-hint').textContent = hint;
+    $('mode-name').textContent = mode === 'off' ? t('mode.off') : MODE_NAME[mode];
+    $('mode-hint').textContent = t(MODE_HINT[mode]);
 
     const live = mode !== 'off';
     $('btn-kill').disabled = !live;
     $('btn-arm').disabled = !live || mode === 'armed';
-    $('btn-arm').firstChild.textContent = mode === 'killed' ? '解除 KILL ' : '解锁 ';
+    $('btn-arm-label').textContent = t(mode === 'killed' ? 'btn.clearKill' : 'btn.arm');
     $('btn-disarm').disabled = !live || mode !== 'armed';
 
     const motor = s ? s.motor : 0;
@@ -92,7 +140,7 @@ export class Hud {
     $('thr-bar').querySelector('.fill').style.width = motor / 10 + '%';
     $('thr-bar').querySelector('.cap-mark').style.left = cap / 10 + '%';
     $('thr-bar').dataset.mode = mode;
-    $('thr-cap-label').textContent = '上限 ' + pct(cap).replace('.0%', '%');
+    $('thr-cap-label').textContent = t('thr.cap', { v: pct(cap).replace('.0%', '%') });
 
     const servo = s ? s.servo : SERVO_CENTER;
     servo.forEach((us, i) => {
@@ -101,6 +149,7 @@ export class Hud {
       const fill = $('sv-bar-' + i).querySelector('.fill');
       fill.style.left = (50 + Math.min(0, off) * 50) + '%';
       fill.style.width = Math.abs(off) * 50 + '%';
+      $('sv-name-' + i).textContent = t('servo.n', { n: i + 1 });
       $('sv-val-' + i).textContent = us + ' µs';
     });
 
@@ -109,21 +158,28 @@ export class Hud {
   }
 
   setKeysEnabled(on) {
+    this.keysOn = on;
     const b = $('btn-keys');
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    b.textContent = on ? '键盘控制：开' : '键盘控制：关';
+    b.textContent = t(on ? 'btn.keysOn' : 'btn.keysOff');
     $('card-keys').classList.toggle('dim', !on);
   }
 
   buildKeys() {
     const body = $('keys').querySelector('tbody');
+    body.textContent = '';
+    const lang = getLang();
     this.keyRows = KEY_HELP.map((k) => {
       const tr = document.createElement('tr');
       const td1 = document.createElement('td');
       td1.className = 'k';
-      td1.innerHTML = k.keys.map((x) => `<kbd>${x}</kbd>`).join(' ');
+      for (const name of k.keys) {
+        const kbd = document.createElement('kbd');
+        kbd.textContent = name;
+        td1.append(kbd, ' ');
+      }
       const td2 = document.createElement('td');
-      td2.textContent = k.text;
+      td2.textContent = typeof k.text === 'string' ? k.text : (k.text[lang] || k.text.zh);
       tr.append(td1, td2);
       body.append(tr);
       return { el: tr, codes: k.codes };
@@ -136,18 +192,19 @@ export class Hud {
     const now = performance.now();
     switch (m.k) {
       case 'hello': {
-        const rate = m.rate === 1000 ? '1 Mbps' : `${m.rate} kbps`;
-        $('fw-info').textContent = `${m.fw} ${m.ver} · 频道 ${m.ch} · ${rate} · 功率 ${PA_NAMES[m.pa] || m.pa}`;
+        this.hello = m;
         this.cfg = { ch: m.ch, pa: m.pa, rate: m.rate };
-        this.radioPlus = m.plus;
-        this.log(`UNO：${m.fw} ${m.ver}，nRF24 ${m.radio ? (m.plus ? '正常（nRF24L01+）' : '正常（非 + 版，已退回 1 Mbps）') : '未响应'}，频道 ${m.ch}，${rate}`, m.radio ? 'sys' : 'err');
-        if (m.proto !== undefined && m.proto !== PROTO_VERSION) this.log(`协议版本不一致：UNO 是 ${m.proto}，网页是 ${PROTO_VERSION}。请更新其中一端。`, 'err');
+        this.renderFw();
+        const radio = !m.radio ? t('log.radioDown') : t(m.plus ? 'log.radioPlus' : 'log.radioNoPlus');
+        this.log(t('log.hello', { fw: m.fw, ver: m.ver, radio, ch: m.ch, rate: rateText(m.rate) }), m.radio ? 'sys' : 'err');
+        if (m.proto !== undefined && m.proto !== PROTO_VERSION) this.log(t('log.proto', { a: m.proto, b: PROTO_VERSION }), 'err');
         this.renderLink();
         break;
       }
       case 'cfg':
         this.cfg = { ch: m.ch, pa: m.pa, rate: m.rate };
-        this.log(`射频参数：频道 ${m.ch}，速率 ${m.rate} kbps，功率 ${PA_NAMES[m.pa] || m.pa}（飞控端要同步修改）`, 'sys');
+        this.renderFw();
+        this.log(t('log.cfg', { ch: m.ch, rate: rateText(m.rate), pa: paText(m.pa) }), 'sys');
         this.renderLink();
         break;
       case 'link':
@@ -161,12 +218,10 @@ export class Hud {
         this.renderTel(now);
         break;
       case 'fs':
-        this.log(m.why === 'pc_timeout'
-          ? 'UNO 失控保护：300 ms 没收到网页指令，已改发 KILL。重新解锁需要先按 Enter。'
-          : `UNO 失控保护：${m.why}`, 'err');
+        this.log(m.why === 'pc_timeout' ? t('log.fsPc') : t('log.fsOther', { why: m.why }), 'err');
         break;
       case 'err':
-        this.log('UNO 报错：' + m.msg, 'err');
+        this.log(t('log.err', { msg: m.msg }), 'err');
         break;
       default:
         this.log(JSON.stringify(m));
@@ -176,10 +231,10 @@ export class Hud {
   renderLink() {
     const m = this.linkMsg;
     const c = this.cfg;
-    $('v-rfcfg').textContent = c ? `${c.ch} / ${c.rate === 1000 ? '1 Mbps' : c.rate + ' kbps'} / ${PA_NAMES[c.pa] || c.pa}` : '–';
+    $('v-rfcfg').textContent = c ? `${c.ch} / ${rateText(c.rate)} / ${paText(c.pa)}` : '–';
     if (!m) {
       ['v-okrate', 'v-retr', 'v-txok', 'v-radio', 'v-fs'].forEach((id) => { $(id).textContent = '–'; });
-      this.badge('link-badge', 'unknown', '无数据');
+      this.badge('link-badge', 'unknown', t('badge.noData'));
       this.meter('link-meter', 0, 'none');
       return;
     }
@@ -187,46 +242,46 @@ export class Hud {
     $('v-okrate').textContent = m.tx ? Math.round(rate * 100) + '%' : '–';
     $('v-retr').textContent = m.tx ? (m.retr / m.tx).toFixed(2) : '–';
     $('v-txok').textContent = `${m.tx} / ${m.ok} / ${m.lost}`;
-    $('v-radio').textContent = m.radio ? '正常' : '未响应';
-    $('v-fs').textContent = m.fs ? '已触发（在发 KILL）' : '未触发';
-    let s = 'good', label = '良好';
-    if (!m.radio) { s = 'critical'; label = '模块未响应'; }
-    else if (!m.tx) { s = 'unknown'; label = '未发送'; }
-    else if (rate < 0.5) { s = 'critical'; label = m.ok ? '很差' : '无应答'; }
-    else if (rate < 0.9) { s = 'warning'; label = '一般'; }
-    this.badge('link-badge', s, label);
+    $('v-radio').textContent = t(m.radio ? 'link.radioOk' : 'link.radioDown');
+    $('v-fs').textContent = t(m.fs ? 'link.fsOn' : 'link.fsOff');
+    let s = 'good', label = 'badge.good';
+    if (!m.radio) { s = 'critical'; label = 'badge.radioDown'; }
+    else if (!m.tx) { s = 'unknown'; label = 'badge.idle'; }
+    else if (rate < 0.5) { s = 'critical'; label = m.ok ? 'badge.poor' : 'badge.noAck'; }
+    else if (rate < 0.9) { s = 'warning'; label = 'badge.fair'; }
+    this.badge('link-badge', s, t(label));
     this.meter('link-meter', rate, s === 'good' ? 'ok' : s === 'unknown' ? 'none' : s);
   }
 
   renderTel(now) {
-    const t = this.tel;
-    const age = t ? now - this.lastTel : Infinity;
-    if (!t || age > 5000) {
+    const tel = this.tel;
+    const age = tel ? now - this.lastTel : Infinity;
+    if (!tel || age > 5000) {
       ['v-fcstate', 'v-fcmotor', 'v-vbat', 'v-owner', 'v-killed', 'v-enc', 'v-seq', 'v-rx', 'thr-actual'].forEach((id) => { $(id).textContent = '–'; });
-      this.badge('fc-badge', 'unknown', '无数据');
+      this.badge('fc-badge', 'unknown', t('badge.noData'));
       this.meter('bat-meter', 0, 'none');
       $('thr-bar').querySelector('.actual').hidden = true;
       return;
     }
-    const st = decodeState(t.st);
+    const st = decodeState(tel.st);
     $('v-fcstate').textContent = st.killed ? 'KILLED' : st.armed ? 'ARMED' : 'SAFE';
     $('v-fcstate').dataset.mode = st.killed ? 'killed' : st.armed ? 'armed' : 'safe';
-    $('v-fcmotor').textContent = pct(t.m);
-    $('thr-actual').textContent = pct(t.m);
+    $('v-fcmotor').textContent = pct(tel.m);
+    $('thr-actual').textContent = pct(tel.m);
     const mark = $('thr-bar').querySelector('.actual');
     mark.hidden = false;
-    mark.style.left = t.m / 10 + '%';
-    $('v-vbat').textContent = t.vb.toFixed(2) + ' V';
-    const lvl = t.vb < 3.5 ? 'critical' : t.vb < 3.7 ? 'warning' : 'ok';
-    this.meter('bat-meter', (t.vb - 3.0) / 1.2, lvl);
-    $('v-owner').textContent = st.owner ? '是' : '否（USB 在控制）';
-    $('v-killed').textContent = st.killed ? '是' : '否';
-    $('v-enc').textContent = t.en;
-    $('v-seq').textContent = t.seq;
-    $('v-rx').textContent = t.rx + ' /s';
-    if (age < TEL_FRESH_MS) this.badge('fc-badge', 'good', '实时');
-    else if (age < TEL_STALE_MS) this.badge('fc-badge', 'warning', `${(age / 1000).toFixed(1)} s 前`);
-    else this.badge('fc-badge', 'critical', `${Math.round(age / 1000)} s 无回传`);
+    mark.style.left = tel.m / 10 + '%';
+    $('v-vbat').textContent = tel.vb.toFixed(2) + ' V';
+    const lvl = tel.vb < 3.5 ? 'critical' : tel.vb < 3.7 ? 'warning' : 'ok';
+    this.meter('bat-meter', (tel.vb - 3.0) / 1.2, lvl);
+    $('v-owner').textContent = st.owner ? t('yes') : t('fc.ownerNo');
+    $('v-killed').textContent = t(st.killed ? 'yes' : 'no');
+    $('v-enc').textContent = tel.en;
+    $('v-seq').textContent = tel.seq;
+    $('v-rx').textContent = tel.rx + ' /s';
+    if (age < TEL_FRESH_MS) this.badge('fc-badge', 'good', t('badge.live'));
+    else if (age < TEL_STALE_MS) this.badge('fc-badge', 'warning', t('badge.ago', { s: (age / 1000).toFixed(1) }));
+    else this.badge('fc-badge', 'critical', t('badge.stale', { s: Math.round(age / 1000) }));
   }
 
   // Runs every 250 ms: ageing data and the one warning that matters most right now.
@@ -234,47 +289,47 @@ export class Hud {
     if (!this.connectedKind) return;
     this.renderTel(now);
     const linkAge = now - this.lastLink;
-    const dot = $('conn-dot');
-    if (linkAge > LINK_STALE_MS) {
-      dot.dataset.state = 'stale';
-      $('conn-text').textContent = 'UNO 无响应';
-    } else {
-      dot.dataset.state = this.connectedKind === 'demo' ? 'demo' : 'on';
-      $('conn-text').textContent = this.connectedKind === 'demo' ? '演示模式' : '已连接 UNO';
+    const stale = linkAge > LINK_STALE_MS;
+    if (stale !== this.stale) {
+      this.stale = stale;
+      this.renderConn();
     }
 
     const telAge = this.tel ? now - this.lastTel : Infinity;
     const fc = this.tel ? decodeState(this.tel.st) : null;
-    let msg = null;
-    if (linkAge > LINK_STALE_MS) {
-      msg = 'UNO 超过 1 秒没有消息：检查 USB 线，或者 UNO 上的固件是否在运行。';
+    let key = null, vars;
+    if (stale) {
+      key = 'warn.unoStale';
     } else if (this.linkMsg && !this.linkMsg.radio) {
-      msg = 'UNO 上的 nRF24 模块没有响应：检查接线和 3.3 V 供电（带 PA+LNA 的模块要用转接底板）。';
+      key = 'warn.radioDown';
     } else if (this.linkMsg && this.linkMsg.tx && !this.linkMsg.ok) {
-      msg = 'UNO 发出的帧都没有应答：飞控没上电或没烧 rf_link 固件、两端频道 / 速率不一致，或者超出距离。';
+      key = 'warn.noAck';
       this.followSince = 0;
     } else if (s && s.mode === 'armed') {
       if (telAge > TEL_STALE_MS) {
-        msg = '收不到飞控回传，电机可能没有响应：检查飞控电源，以及两端的频道和速率是否一致。';
+        key = 'warn.noTel';
         this.followSince = 0;
       } else if (fc && !fc.armed) {
         if (!this.followSince) this.followSince = now;
         if (now - this.followSince > 700) {
-          msg = `飞控没有跟随解锁（回传 ${fc.killed ? 'KILLED' : 'SAFE'}）。按 ⌫ 上锁，确认油门为 0 后再按 Enter。`;
+          key = 'warn.follow';
+          vars = { st: fc.killed ? 'KILLED' : 'SAFE' };
         }
       } else {
         this.followSince = 0;
       }
     } else if (fc && !fc.owner && telAge < TEL_STALE_MS) {
-      msg = '飞控当前由 USB 控制，没有接受射频指令。';
+      key = 'warn.usbOwner';
     }
-    this.warn(msg);
+    this.warn(key, vars);
   }
 
-  warn(msg) {
+  warn(key, vars) {
+    this.lastWarnKey = key ? [key, vars] : null;
     const el = $('warn');
-    el.hidden = !msg;
-    if (msg && el.textContent !== msg) el.textContent = msg;
+    el.hidden = !key;
+    const msg = key ? t(key, vars) : '';
+    if (key && el.textContent !== msg) el.textContent = msg;
   }
 
   // ---------------------------------------------------------------- bits
@@ -296,8 +351,8 @@ export class Hud {
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
     const line = document.createElement('div');
     if (cls) line.className = cls;
-    const t = new Date();
-    const ts = t.toTimeString().slice(0, 8) + '.' + String(t.getMilliseconds()).padStart(3, '0');
+    const d = new Date();
+    const ts = d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
     line.textContent = `${ts}  ${text}`;
     el.append(line);
     while (el.childElementCount > MAX_LOG) el.firstElementChild.remove();
